@@ -48,6 +48,20 @@ To install manually:
 | `@` | Splits local/domain parts | `%@outlook.%` matches any Outlook address |
 | _(omit @)_ | Searches across all domains | `admin%` matches `admin` at any domain |
 
+### Regex Mode
+
+Switch to Regex mode by clicking the "Mode: Email" button. This gives you full regular expression support with multiline matching — `^` and `$` anchor to the start and end of each line, not the entire page.
+
+| Pattern | What it finds |
+|---------|---------------|
+| `^error.*` | Lines starting with "error" |
+| `\d{3}-\d{4}` | Phone number fragments like `555-1234` |
+| `https?://\S+` | URLs |
+| `error.*fail` | Lines containing both "error" and "fail" |
+| `^[A-Z][a-z]+$` | Lines that are a single capitalized word |
+
+In regex mode the script builds a flat text representation of the entire page, inserting line breaks at block-level HTML elements (`<div>`, `<p>`, `<br>`, etc.) so that `^`/`$` anchors behave intuitively even though the underlying DOM is deeply nested.
+
 ## How It Works
 
 The script uses a **Shadow DOM** to isolate the panel from the host page, preventing style collisions on any site. Searches run synchronously against a pre-built text map of the page — the DOM is walked once using `TreeWalker`, building a segment index that maps flat text offsets back to their source DOM nodes. Regex matches against this flat text are then projected back onto the original nodes for highlighting.
