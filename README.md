@@ -1,4 +1,4 @@
-# Smart Regex Email Finder & Extractor
+# Smart Regex Email Finder
 
 High-performance Tampermonkey search panel for finding, highlighting, copying, and exporting email addresses or custom regex matches from any webpage.
 
