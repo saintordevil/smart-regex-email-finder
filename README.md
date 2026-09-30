@@ -16,7 +16,7 @@ Actual tool UI using synthetic example data. Click either image to view it at fu
 
 | Feature | What it does | How |
 |---|---|---|
-| **Email Wildcards** | Finds email addresses with simple masks | `%` matches zero or more allowed characters; each `*` adds one required character to a wildcard run |
+| **Email Wildcards** | Finds email addresses with simple masks | Each `*` matches exactly one allowed character; `%` matches zero or more |
 | **Regex Mode** | Finds arbitrary text patterns | Uses JavaScript regex with `gmi` flags in a cancellable Web Worker |
 | **Line Anchors** | Lets regex patterns match page lines | Builds a flat page text representation with inserted line breaks |
 | **Inline Email Matching** | Recovers addresses split across inline elements | Combines text segments without double-counting overlapping node matches |
@@ -39,11 +39,13 @@ Actual tool UI using synthetic example data. Click either image to view it at fu
 | Symbol | Meaning | Example |
 |---|---|---|
 | `%` | Zero or more allowed characters | `john%@example.com` matches `john@example.com` and `john.doe@example.com` |
-| `*` | At least one allowed character | `john*@example.com` matches `john1@example.com` and `john.doe@example.com`, but not `john@example.com` |
-| `***` | At least three allowed characters | `j***@example.com` matches both `john@example.com` and `johnson@example.com` |
+| `*` | Exactly one allowed character | `john*@example.com` matches `john1@example.com`, but not `john@example.com` or `john.doe@example.com` |
+| `***` | Exactly three allowed characters | `j***@example.com` matches `john@example.com`, but not `johnson@example.com` |
 | `%***%` | Adjacent wildcards form one run with a minimum of three characters | `team%***%@example.com` matches `team.ops@example.com` |
 | `@` | Splits local and domain parts | `%@outlook.%` matches Outlook addresses |
 | No `@` | Searches across all domains | `admin%` matches local parts beginning with `admin` across domains |
+
+Star-only masks require the exact length: `c*****@example.com` matches `cinder@example.com`, but not a shorter or longer local part. Add `%` explicitly to allow extra characters, as in `c*****%@example.com`.
 
 Domain prefixes are preserved: `%@example%` matches addresses at `example.com` or `example.org` while retaining the literal `example` prefix. Wildcards use `a-z`, `0-9`, `.`, `_`, `+`, and `-` in the local part, and `a-z`, `0-9`, `.`, and `-` in the domain.
 
@@ -119,7 +121,7 @@ Highlights use the CSS Custom Highlight API where available. Browsers without th
 ## Technical Details
 
 - Userscript name: `Smart Regex Email Finder & Extractor v2`
-- Version: `6.5.0`
+- Version: `6.5.1`
 - Namespace: `https://srfe.local`
 - Author metadata: `System`
 - Runs at `document-start`

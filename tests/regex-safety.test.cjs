@@ -313,7 +313,7 @@ test('regex-mode fallback highlighting uses the same global DOM cap', async () =
   assert.equal(runtime.api.state.highlightsCapped, true);
 });
 
-test('email masks preserve percent and minimum-length wildcard behavior', () => {
+test('email masks preserve percent and exact-length wildcard behavior', () => {
   const runtime = loadScript();
   const variable = runtime.api.maskToRegex('team%@example.com');
   const fixed = runtime.api.maskToRegex('user**@example.com');
@@ -324,6 +324,8 @@ test('email masks preserve percent and minimum-length wildcard behavior', () => 
   assert.equal(fixed.test('user42@example.com'), true);
   fixed.lastIndex = 0;
   assert.equal(fixed.test('user7@example.com'), false);
+  fixed.lastIndex = 0;
+  assert.equal(fixed.test('user123@example.com'), false);
 });
 
 test('CSV export quotes commas, quotes, and embedded newlines losslessly', () => {

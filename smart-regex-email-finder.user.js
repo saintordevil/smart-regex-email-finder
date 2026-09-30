@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smart Regex Email Finder & Extractor v2
 // @namespace    https://srfe.local
-// @version      6.5.0
+// @version      6.5.1
 // @description  High-performance email extraction with wildcard support, full regex mode with ^/$ line anchors, match highlighting, virtualized results, navigation, click-to-copy, and a Discollect-aligned dark/light interface. Optimized for 200k+ line pages.
 // @author       System
 // @match        *://*/*
@@ -17,7 +17,7 @@
 
   if (window.top !== window.self) return;
 
-  const SCRIPT_VERSION = '6.5.0';
+  const SCRIPT_VERSION = '6.5.1';
   const LOG_PREFIX = '[SmartRegexEmailFinder]';
   const LS_KEY = 'srfe-settings-v6';
   const THEME_KEY = 'srfe-theme-v1';
@@ -170,12 +170,16 @@
     for (let i = 0; i < raw.length; ) {
       if (raw[i] === '*' || raw[i] === '%') {
         let minimum = 0;
+        let variableLength = false;
         let j = i;
         while (j < raw.length && (raw[j] === '*' || raw[j] === '%')) {
           if (raw[j] === '*') minimum++;
+          else variableLength = true;
           j++;
         }
-        pattern += minimum > 0 ? `${charClass}{${minimum},}` : `${charClass}*`;
+        pattern += variableLength
+          ? (minimum > 0 ? `${charClass}{${minimum},}` : `${charClass}*`)
+          : `${charClass}{${minimum}}`;
         i = j;
       } else {
         pattern += escapeRegex(raw[i]);
@@ -1083,7 +1087,7 @@
           <div class="srfe-row">
             <input id="srfe-mask" type="text" aria-label="Email mask or regular expression" aria-describedby="srfe-hint" placeholder="test%@gmail.com" autocomplete="off" spellcheck="false" />
           </div>
-          <p class="srfe-sub" id="srfe-hint">Use <code>%</code> for zero or more characters and a run of <code>*</code> for at least that many characters. Select a result to copy it.</p>
+          <p class="srfe-sub" id="srfe-hint">Use <code>*</code> for exactly one character and <code>%</code> for zero or more characters. Select a result to copy it.</p>
         </div>
         <div class="srfe-actions" aria-label="Search and export actions">
           <div class="srfe-action-row srfe-action-row-primary">
@@ -1397,7 +1401,7 @@
         modeBtn.textContent = 'Mode: Email';
         modeLabelEl.textContent = 'Email mask';
         maskEl.placeholder = 'test%@gmail.com';
-        hintEl.innerHTML = 'Use <code>%</code> for zero or more characters and a run of <code>*</code> for at least that many characters. Select a result to copy it.';
+        hintEl.innerHTML = 'Use <code>*</code> for exactly one character and <code>%</code> for zero or more characters. Select a result to copy it.';
       } else {
         modeBtn.textContent = 'Mode: Regex';
         modeLabelEl.textContent = 'Full regex';

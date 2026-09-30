@@ -201,7 +201,7 @@ test('adjacent label and value spans count the value once', () => {
   assert.equal(runtime.highlightedMarkCount(), 1);
 });
 
-test('percent remains zero-or-more while a star run sets a minimum character count', () => {
+test('percent remains zero-or-more while a star run sets an exact character count', () => {
   const runtime = loadScript();
   const percent = runtime.api.maskToRegex('end%@example.test');
   const threeStars = runtime.api.maskToRegex('end***@example.test');
@@ -209,8 +209,40 @@ test('percent remains zero-or-more while a star run sets a minimum character cou
   assert.equal(regexMatches(percent, 'end@example.test'), true);
   assert.equal(regexMatches(percent, 'endless@example.test'), true);
   assert.equal(regexMatches(threeStars, 'endabc@example.test'), true);
-  assert.equal(regexMatches(threeStars, 'endless@example.test'), true);
+  assert.equal(regexMatches(threeStars, 'endless@example.test'), false);
+  assert.equal(regexMatches(threeStars, 'endlessly@example.test'), false);
   assert.equal(regexMatches(threeStars, 'endab@example.test'), false);
+});
+
+test('five stars after a literal prefix accept only a six-character local part', () => {
+  const runtime = loadScript();
+  const exact = runtime.api.maskToRegex('c*****@example.com');
+  for (const local of ['cedars', 'c12345', 'c.a+_1']) {
+    assert.equal(regexMatches(exact, `${local}@example.com`), true, local);
+  }
+  for (const local of ['c', 'cedar', 'cedarss', 'c123456', 'longcedars', 'ccccccc']) {
+    assert.equal(regexMatches(exact, `${local}@example.com`), false, local);
+  }
+});
+
+test('exact star lengths apply to domain masks and separated wildcard runs', () => {
+  const runtime = loadScript();
+  const exactDomain = runtime.api.maskToRegex('user@*****.com');
+  assert.equal(regexMatches(exactDomain, 'user@alpha.com'), true);
+  assert.equal(regexMatches(exactDomain, 'user@alphaa.com'), false);
+  assert.equal(regexMatches(exactDomain, 'user@alph.com'), false);
+  const separated = runtime.api.maskToRegex('c**.**@example.com');
+  assert.equal(regexMatches(separated, 'cab.xy@example.com'), true);
+  assert.equal(regexMatches(separated, 'cabc.xy@example.com'), false);
+  assert.equal(regexMatches(separated, 'cab.xyz@example.com'), false);
+});
+
+test('explicit percent permits longer matches beside exact stars', () => {
+  const runtime = loadScript();
+  const variable = runtime.api.maskToRegex('c*****%@example.com');
+  assert.equal(regexMatches(variable, 'cedars@example.com'), true);
+  assert.equal(regexMatches(variable, 'cedarss@example.com'), true);
+  assert.equal(regexMatches(variable, 'cedar@example.com'), false);
 });
 
 test('adjacent percent and star wildcards collapse to one minimum-length quantifier', () => {
