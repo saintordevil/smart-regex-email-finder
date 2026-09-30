@@ -41,11 +41,14 @@ Actual tool UI using synthetic example data. Click either image to view it at fu
 | `%` | Zero or more allowed characters | `john%@example.com` matches `john@example.com` and `john.doe@example.com` |
 | `*` | Exactly one allowed character | `john*@example.com` matches `john1@example.com`, but not `john@example.com` or `john.doe@example.com` |
 | `***` | Exactly three allowed characters | `j***@example.com` matches `john@example.com`, but not `johnson@example.com` |
+| Only stars | Exact length of the complete email, including `@`, dots, and supported symbols | `*****************` (17 stars) matches `test123@gmail.com` |
 | `%***%` | Adjacent wildcards form one run with a minimum of three characters | `team%***%@example.com` matches `team.ops@example.com` |
 | `@` | Splits local and domain parts | `%@outlook.%` matches Outlook addresses |
-| No `@` | Searches across all domains | `admin%` matches local parts beginning with `admin` across domains |
+| No `@`, other than only stars | Searches the local part across all domains | `admin%` matches local parts beginning with `admin` across domains |
 
-Star-only masks require the exact length: `c*****@example.com` matches `cinder@example.com`, but not a shorter or longer local part. Add `%` explicitly to allow extra characters, as in `c*****%@example.com`.
+Masks made entirely of stars search the complete address. Every character counts, including `@`, `.`, `+`, `_`, and `-`. For example, `test123@gmail.com` is 17 characters and matches 17 stars; `test1234@gmail.com` is 18 characters and matches 18 stars. Shorter or longer addresses are excluded.
+
+With an explicit domain, stars still count exactly within each part: `c*****@example.com` matches `cinder@example.com`, but not a shorter or longer local part. Add `%` explicitly to allow extra characters, as in `c*****%@example.com`. To require an exact local-part length across domains, use a mask such as `*****@%`.
 
 Domain prefixes are preserved: `%@example%` matches addresses at `example.com` or `example.org` while retaining the literal `example` prefix. Wildcards use `a-z`, `0-9`, `.`, `_`, `+`, and `-` in the local part, and `a-z`, `0-9`, `.`, and `-` in the domain.
 
@@ -121,7 +124,7 @@ Highlights use the CSS Custom Highlight API where available. Browsers without th
 ## Technical Details
 
 - Userscript name: `Smart Regex Email Finder & Extractor v2`
-- Version: `6.5.1`
+- Version: `6.5.2`
 - Namespace: `https://srfe.local`
 - Author metadata: `System`
 - Runs at `document-start`

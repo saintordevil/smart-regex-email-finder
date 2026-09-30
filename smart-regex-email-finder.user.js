@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smart Regex Email Finder & Extractor v2
 // @namespace    https://srfe.local
-// @version      6.5.1
+// @version      6.5.2
 // @description  High-performance email extraction with wildcard support, full regex mode with ^/$ line anchors, match highlighting, virtualized results, navigation, click-to-copy, and a Discollect-aligned dark/light interface. Optimized for 200k+ line pages.
 // @author       System
 // @match        *://*/*
@@ -17,7 +17,7 @@
 
   if (window.top !== window.self) return;
 
-  const SCRIPT_VERSION = '6.5.1';
+  const SCRIPT_VERSION = '6.5.2';
   const LOG_PREFIX = '[SmartRegexEmailFinder]';
   const LS_KEY = 'srfe-settings-v6';
   const THEME_KEY = 'srfe-theme-v1';
@@ -153,9 +153,9 @@
     return el.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select';
   }
 
-  function boundaryWrap(pattern) {
+  function boundaryWrap(pattern, boundaryChars = 'A-Za-z0-9._+-') {
     try {
-      return new RegExp(`(?<![A-Za-z0-9._+-])${pattern}(?![A-Za-z0-9._+-])`, 'gi');
+      return new RegExp(`(?<![${boundaryChars}])${pattern}(?![${boundaryChars}])`, 'gi');
     } catch (error) {
       logWarn('lookbehind unavailable; using boundary fallback', {
         message: error instanceof Error ? error.message : String(error)
@@ -191,6 +191,14 @@
 
   function maskToRegex(maskRaw) {
     const mask = maskRaw.trim().toLowerCase();
+    if (/^\*+$/.test(mask)) {
+      const emailChars = 'a-z0-9._+@-';
+      const exactLength = `(?=[${emailChars}]{${mask.length}}(?![${emailChars}]))`;
+      return boundaryWrap(
+        `${exactLength}[a-z0-9._+-]+@[a-z0-9.-]+\\.[a-z]{2,}`,
+        emailChars
+      );
+    }
     let localMask, domainMask;
     if (!mask.includes('@')) {
       localMask = mask;
@@ -1087,7 +1095,7 @@
           <div class="srfe-row">
             <input id="srfe-mask" type="text" aria-label="Email mask or regular expression" aria-describedby="srfe-hint" placeholder="test%@gmail.com" autocomplete="off" spellcheck="false" />
           </div>
-          <p class="srfe-sub" id="srfe-hint">Use <code>*</code> for exactly one character and <code>%</code> for zero or more characters. Select a result to copy it.</p>
+          <p class="srfe-sub" id="srfe-hint">Each <code>*</code> matches exactly one character; <code>%</code> matches zero or more. Stars alone count the entire email, including <code>@</code> and dots.</p>
         </div>
         <div class="srfe-actions" aria-label="Search and export actions">
           <div class="srfe-action-row srfe-action-row-primary">
@@ -1401,7 +1409,7 @@
         modeBtn.textContent = 'Mode: Email';
         modeLabelEl.textContent = 'Email mask';
         maskEl.placeholder = 'test%@gmail.com';
-        hintEl.innerHTML = 'Use <code>*</code> for exactly one character and <code>%</code> for zero or more characters. Select a result to copy it.';
+        hintEl.innerHTML = 'Each <code>*</code> matches exactly one character; <code>%</code> matches zero or more. Stars alone count the entire email, including <code>@</code> and dots.';
       } else {
         modeBtn.textContent = 'Mode: Regex';
         modeLabelEl.textContent = 'Full regex';

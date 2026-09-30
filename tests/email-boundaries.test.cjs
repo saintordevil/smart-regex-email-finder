@@ -245,6 +245,54 @@ test('explicit percent permits longer matches beside exact stars', () => {
   assert.equal(regexMatches(variable, 'cedar@example.com'), false);
 });
 
+test('a mask containing only stars counts the whole email including at-sign and dot', () => {
+  const runtime = loadScript();
+  const seventeen = runtime.api.maskToRegex('*'.repeat(17));
+  const eighteen = runtime.api.maskToRegex('*'.repeat(18));
+  assert.equal('test123@gmail.com'.length, 17);
+  assert.equal(regexMatches(seventeen, 'test123@gmail.com'), true);
+  assert.equal(regexMatches(eighteen, 'test123@gmail.com'), false);
+  assert.equal(regexMatches(eighteen, 'test1234@gmail.com'), true);
+  assert.equal(regexMatches(seventeen, 'test12@gmail.com'), false);
+  assert.equal(regexMatches(seventeen, 'test1234@gmail.com'), false);
+});
+
+test('whole-address lengths include every supported punctuation character', () => {
+  const runtime = loadScript();
+  const email = 'a+b_c.d-e@sub.example.co.uk';
+  assert.equal(regexMatches(runtime.api.maskToRegex('*'.repeat(email.length)), email), true);
+  assert.equal(regexMatches(runtime.api.maskToRegex('*'.repeat(email.length - 1)), email), false);
+  assert.equal(regexMatches(runtime.api.maskToRegex('*'.repeat(email.length + 1)), email), false);
+});
+
+test('whole-address masks do not match arbitrary text or fragments of longer tokens', () => {
+  const runtime = loadScript();
+  const exact = runtime.api.maskToRegex('*'.repeat(17));
+  assert.equal(regexMatches(exact, '(user1@example.com)'), true);
+  for (const value of ['abcdefghijklmnopq', 'prefixuser1@example.com', 'user1@example.com.au', 'x@user1@example.com', 'user1@example.com@x']) {
+    assert.equal(regexMatches(exact, value), false, value);
+  }
+});
+
+test('whole-address search counts duplicates and recovers a split inline address', () => {
+  const runtime = loadScript([], [
+    { tag: 'p', children: ['user1@example.com'] },
+    { tag: 'p', children: [{ tag: 'span', children: ['user1@'] }, { tag: 'span', children: ['example.com'] }] },
+    { tag: 'p', children: ['user12@example.com'] },
+  ]);
+  const matches = runtime.api.processMatches(runtime.api.maskToRegex('*'.repeat(17)));
+  assert.deepEqual(JSON.parse(JSON.stringify(matches)), [{ email: 'user1@example.com', count: 2 }]);
+  assert.equal(runtime.api.state.totalCount, 2);
+});
+
+test('nonempty masks without an at-sign retain local-part matching unless made only of stars', () => {
+  const runtime = loadScript();
+  const local = runtime.api.maskToRegex('user*');
+  assert.equal(regexMatches(local, 'user1@example.com'), true);
+  assert.equal(regexMatches(local, 'user12@example.com'), false);
+  assert.equal(regexMatches(runtime.api.maskToRegex('*****@example.com'), 'user1@example.com'), true);
+});
+
 test('adjacent percent and star wildcards collapse to one minimum-length quantifier', () => {
   const runtime = loadScript();
   assert.equal(
