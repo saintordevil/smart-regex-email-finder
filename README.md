@@ -17,8 +17,8 @@ Actual tool UI using synthetic example data. Click either image to view it at fu
 | Feature | What it does | How |
 |---|---|---|
 | **Email Wildcards** | Finds email addresses with simple masks | Each `*` matches exactly one allowed character; `%` matches zero or more |
-| **Regex Mode** | Finds arbitrary text patterns | Uses JavaScript regex with `gmi` flags in a cancellable Web Worker |
-| **Line Anchors** | Lets regex patterns match page lines | Builds a flat page text representation with inserted line breaks |
+| **Regex Mode** | Finds arbitrary text patterns | Uses `gmi` matching; literal prefix searches run in cancellable batches, while complex patterns use a Web Worker |
+| **Line Anchors** | Finds text at the start or end of lines and structured fields | Recognizes block boundaries and separate flex/grid fields; start-anchored queries return full matching text |
 | **Inline Email Matching** | Recovers addresses split across inline elements | Combines text segments without double-counting overlapping node matches |
 | **Page Highlights** | Highlights matches directly on the page in blue | Uses the CSS Custom Highlight API with a `<mark>` fallback |
 | **Result List** | Shows deduplicated matches and occurrence counts | Uses a sliding window of up to 200 result rows |
@@ -32,7 +32,7 @@ Actual tool UI using synthetic example data. Click either image to view it at fu
 | Mode | Best for | Pattern behavior |
 |---|---|---|
 | **Email** | Fast email discovery | Converts `%` and `*` masks into email regexes; returns lowercase, deduplicated addresses |
-| **Regex** | Custom page searches | Runs case-insensitive JavaScript patterns with multiline support; preserves matched text casing |
+| **Regex** | Custom page searches | Matches without case sensitivity and preserves result casing; patterns containing a start anchor return complete matching lines or fields |
 
 ## Wildcard Reference
 
@@ -56,6 +56,8 @@ Domain prefixes are preserved: `%@example%` matches addresses at `example.com` o
 
 | Pattern | What it finds |
 |---|---|
+| `^pa` | Complete lines or field values beginning with `pa`, such as `parker@example.com` or `parker25` |
+| `^j$` | A line or field containing exactly `j`, ignoring case |
 | `^error.*` | Lines starting with `error`, ignoring case |
 | `\d{3}-\d{4}` | Phone number fragments such as `555-1234` |
 | `https?://\S+` | URLs |
@@ -64,12 +66,16 @@ Domain prefixes are preserved: `%@example%` matches addresses at `example.com` o
 
 Enter the pattern itself, without surrounding `/` delimiters. The script supplies the `gmi` flags.
 
+A pattern containing a start anchor (`^`, outside a character class and not escaped) selects complete matching logical lines or fields. The result list, highlights, individual copy, **Copy All**, and CSV all use that full text. For example, `^p` returns `parker@example.com` instead of just `p`. This whole-text behavior applies to all alternatives in the pattern. Patterns without a start anchor continue returning the exact matched substring.
+
+Literal patterns such as `^text`, `^text$`, `^text.*`, and `^text.*$` run without a worker, so these searches also work on pages that block worker creation. Other regex syntax, including character classes, groups, and alternatives, uses the safety worker.
+
 ## Requirements
 
 - A browser with [Tampermonkey](https://www.tampermonkey.net/)
 - A webpage matching `*://*/*`, or a local HTML page matching `file:///*` where supported
 - Tampermonkey grants for clipboard, style injection, and menu command registration
-- A working Web Worker for regex mode; blocked workers produce an error in the panel
+- A working Web Worker for complex regex patterns; simple literal anchored searches work without one
 - On Chrome-based browsers, enable [Allow User Scripts or Developer Mode](https://www.tampermonkey.net/faq.php?q=Q209) as required by Tampermonkey
 
 ## Install
@@ -117,14 +123,16 @@ The script runs at `document-start` and only activates in the top frame. It crea
 
 For email mode, it walks page text nodes with `TreeWalker`, applies the generated email regex, and counts unique matches. A second pass over the text map recovers addresses split across inline elements while avoiding overlaps with matches already found in individual nodes. Block boundaries and controls separate text flows.
 
-For regex mode, it builds a flat text map of the page, inserting line breaks around block-level elements so `^` and `$` behave like line anchors. Matching runs in a Web Worker. Match offsets are mapped back to source DOM nodes for highlighting. The worker terminates when the search finishes, fails, times out, or is cancelled.
+For regex mode, it builds a flat text map of the page, inserting line breaks around block-level elements, semantic cells, and separate fields in flex/grid layouts. This lets `^` find a value even when a label appears beside it. Inline formatting inside a recognized field stays joined, and surrounding HTML formatting whitespace is excluded at field boundaries. Preformatted text retains its literal whitespace and newlines.
+
+Literal anchored searches use an escaped fixed-text matcher in short, cancellable batches. Complex patterns run in a Web Worker, which terminates when the search finishes, fails, times out, or is cancelled. Match offsets are mapped back to source DOM nodes for highlighting. Queries containing a start anchor expand each selected result to its complete logical line or field before displaying, copying, or exporting it.
 
 Highlights use the CSS Custom Highlight API where available. Browsers without that API fall back to injected `<mark>` elements. Rendering is capped at 5,000 highlight fragments; a match spanning several text nodes can use more than one fragment. Result rendering keeps at most 200 result rows in the DOM, with spacer elements and a **Show more** control for larger lists.
 
 ## Technical Details
 
 - Userscript name: `Smart Regex Email Finder & Extractor v2`
-- Version: `6.5.2`
+- Version: `6.6.0`
 - Namespace: `https://srfe.local`
 - Author metadata: `System`
 - Runs at `document-start`
@@ -137,18 +145,19 @@ Highlights use the CSS Custom Highlight API where available. Browsers without th
 - Rejects email masks that contain more than one `@`
 - Uses negative lookbehind and lookahead boundaries for email masks when the browser supports them
 - Runs regex patterns with `gmi` flags and skips zero-length matches
-- Limits regex worker execution to 3,000 ms, input text to 25,000,000 characters, and nonempty matches to 250,000
+- Limits regex matching to 3,000 ms, input text to 25,000,000 characters, and nonempty matches to 250,000; the literal matcher checks its time budget cooperatively
 - Reports invalid patterns, blocked workers, cancellation, and safety-limit failures in the panel
 
 ## Notes
 
 - Designed for large pages, including pages with `200k+` lines; performance depends on page structure and the pattern
-- Regex safety limits apply to regex mode. The worker timeout does not include page text-map construction or result rendering
+- Regex safety limits apply to regex mode. Matching limits do not include page text-map construction or result rendering
 - Exceeding a regex safety limit stops the search without returning partial results
 - Highlights are capped at 5,000 fragments without truncating the extracted result list
 - Only 200 result rows are rendered at a time, with the window updated while scrolling
 - Searches page-body text, including local HTML content where supported; input values, iframe contents, and other elements' shadow roots are not searched
 - Search again after page content changes to refresh matches
+- Regex line boundaries follow HTML structure and recognized field layouts, not automatic word wrapping caused by the viewport width
 - The panel is isolated from page CSS through Shadow DOM
 
 ## License

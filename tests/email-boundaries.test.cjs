@@ -8,9 +8,10 @@ const SCRIPT_PATH =
 
 function loadScript(textValues = [], bodySpec = null) {
   let highlightedMarkCount = 0;
+  let styleReads = 0;
   const textNodes = [];
 
-  function createElementNode(tagName, children = []) {
+  function createElementNode(tagName, children = [], attributes = {}) {
     const element = {
       nodeType: 1,
       tagName: tagName.toUpperCase(),
@@ -18,6 +19,9 @@ function loadScript(textValues = [], bodySpec = null) {
       parentElement: null,
       parentNode: null,
       style: {},
+      layoutDisplay: attributes.display || 'block',
+      get children() { return this.childNodes.filter(node => node.nodeType === 1); },
+      getAttribute(name) { return attributes[name] ?? null; },
       appendChild(child) {
         child.parentElement = this;
         child.parentNode = this;
@@ -46,7 +50,7 @@ function loadScript(textValues = [], bodySpec = null) {
     for (const childSpec of children) {
       const child = typeof childSpec === 'string'
         ? { nodeType: 3, nodeValue: childSpec }
-        : createElementNode(childSpec.tag, childSpec.children || []);
+        : createElementNode(childSpec.tag, childSpec.children || [], childSpec.attributes || {});
       if (child.nodeType === 3) textNodes.push(child);
       element.appendChild(child);
     }
@@ -101,6 +105,7 @@ function loadScript(textValues = [], bodySpec = null) {
     innerHeight: 900,
     innerWidth: 1440,
     scrollBy() {},
+    getComputedStyle(element) { styleReads++; return { display: element.layoutDisplay }; },
   };
   window.top = window;
   window.self = window;
@@ -137,7 +142,7 @@ function loadScript(textValues = [], bodySpec = null) {
   const source = fs.readFileSync(SCRIPT_PATH, 'utf8');
   const exposed = source.replace(
     /\}\)\(\);\s*$/,
-    `globalThis.__srfeTest = { maskToRegex, parseWildcards, processMatches, state };\n})();`
+    `globalThis.__srfeTest = { maskToRegex, parseWildcards, processMatches, buildPageTextFast, state };\n})();`
   );
   assert.notEqual(exposed, source, 'test hook injection must find the userscript IIFE ending');
   vm.runInNewContext(exposed, context, { filename: SCRIPT_PATH });
@@ -145,6 +150,7 @@ function loadScript(textValues = [], bodySpec = null) {
   return {
     api: context.__srfeTest,
     highlightedMarkCount: () => highlightedMarkCount,
+    styleReads: () => styleReads,
     source,
   };
 }
@@ -364,4 +370,66 @@ test('adjacent wildcard masks scan 200,000 nonmatching lines within a bounded bu
 test('metadata explicitly opts into local file URLs', () => {
   const runtime = loadScript();
   assert.match(runtime.source, /^\/\/ @match\s+file:\/\/\/\*\s*$/m);
+});
+
+test('regex anchors recognize separate grid and flex field values with source indentation', () => {
+  for (const display of ['grid', 'flex']) {
+    const runtime = loadScript([], [{ tag: 'div', attributes: { display }, children: [
+      '\n  ', { tag: 'span', children: ['Email'] }, '\n   ',
+      { tag: 'span', children: ['  parker@example.com  '] }, '\n',
+    ] }]);
+    const map = runtime.api.buildPageTextFast({ fieldBoundaries: true });
+    assert.match(map.text, /^parker@example\.com$/m);
+    const segment = map.segments.find(item => item.node.nodeValue.includes('parker'));
+    assert.equal(segment.nodeOffset, 2);
+    assert.equal(segment.length, 'parker@example.com'.length);
+    assert.equal(map.text.slice(segment.textStart, segment.textStart + segment.length), 'parker@example.com');
+  }
+});
+
+test('field boundaries preserve inline words and do not split ordinary prose', () => {
+  const runtime = loadScript([], [
+    { tag: 'div', attributes: { display: 'grid' }, children: [
+      { tag: 'span', children: ['Username'] },
+      { tag: 'span', children: ['par', { tag: 'b', children: ['ker'] }] },
+    ] },
+    { tag: 'p', children: ['hello ', { tag: 'strong', children: ['world'] }] },
+  ]);
+  const map = runtime.api.buildPageTextFast({ fieldBoundaries: true });
+  assert.match(map.text, /^parker$/m);
+  assert.match(map.text, /^hello world$/m);
+  assert.doesNotMatch(map.text, /^ker|^world/m);
+});
+
+test('regex mapping preserves preformatted indentation and gives each br one newline', () => {
+  const runtime = loadScript([], [
+    { tag: 'pre', children: ['  parker\n\n', { tag: 'span', children: ['in'] }, { tag: 'b', children: ['digo'] }, '\n'] },
+    { tag: 'p', children: ['alpha', { tag: 'br' }, 'beta', { tag: 'br' }, { tag: 'br' }, 'gamma'] },
+  ]);
+  const map = runtime.api.buildPageTextFast({ fieldBoundaries: true });
+  assert.ok(map.text.startsWith('  parker\n\nindigo\n'));
+  assert.ok(map.text.includes('alpha\nbeta\n\ngamma'));
+  assert.doesNotMatch(map.text, /^parker/m);
+  assert.equal(runtime.styleReads(), 0);
+});
+
+test('additional regex field boundaries do not change the email-mode text map', () => {
+  const runtime = loadScript([], [{ tag: 'div', attributes: { display: 'flex' }, children: [
+    { tag: 'span', children: ['split.address@'] }, { tag: 'span', children: ['example.com'] },
+  ] }]);
+  assert.ok(runtime.api.buildPageTextFast().text.includes('split.address@example.com'));
+  assert.equal(runtime.styleReads(), 0);
+});
+
+test('nested flex formatting inside an identified value keeps one complete field', () => {
+  const runtime = loadScript([], [{ tag: 'div', attributes: { display: 'grid' }, children: [
+    { tag: 'span', children: ['Username'] },
+    { tag: 'span', attributes: { display: 'inline-flex' }, children: [
+      { tag: 'span', children: ['par'] }, { tag: 'span', children: ['ker'] },
+    ] },
+  ] }]);
+  const map = runtime.api.buildPageTextFast({ fieldBoundaries: true });
+  assert.match(map.text, /^parker$/m);
+  assert.doesNotMatch(map.text, /^ker/m);
+  assert.equal(runtime.styleReads(), 1);
 });

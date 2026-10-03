@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Smart Regex Email Finder & Extractor v2
 // @namespace    https://srfe.local
-// @version      6.5.2
+// @version      6.6.0
 // @description  High-performance email extraction with wildcard support, full regex mode with ^/$ line anchors, match highlighting, virtualized results, navigation, click-to-copy, and a Discollect-aligned dark/light interface. Optimized for 200k+ line pages.
 // @author       System
 // @match        *://*/*
@@ -17,7 +17,7 @@
 
   if (window.top !== window.self) return;
 
-  const SCRIPT_VERSION = '6.5.2';
+  const SCRIPT_VERSION = '6.6.0';
   const LOG_PREFIX = '[SmartRegexEmailFinder]';
   const LS_KEY = 'srfe-settings-v6';
   const THEME_KEY = 'srfe-theme-v1';
@@ -338,13 +338,51 @@
     'p','pre','section','summary','table','tbody','td','tfoot','th','thead','tr','ul'
   ]);
 
-  function buildPageTextFast() {
+  function isRegexFieldGroup(node) {
+    const children = node.children;
+    if (!children || children.length < 2) return false;
+    let inlineChild = false;
+    for (const child of children) {
+      const tag = child.tagName.toLowerCase();
+      if (!BLOCK_TAGS.has(tag) && !FLOW_BARRIER_TAGS.has(tag)) inlineChild = true;
+    }
+    if (!inlineChild) return false;
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE && /\S/.test(child.nodeValue)) return false;
+    }
+    if (children[0].tagName.toLowerCase() === 'label') return true;
+    const display = window.getComputedStyle?.(node).display;
+    return display === 'grid' || display === 'inline-grid'
+      || display === 'flex' || display === 'inline-flex' || display === 'table-row';
+  }
+
+  function buildPageTextFast({ fieldBoundaries = false } = {}) {
     if (!document.body) throw new Error('Page content is not ready yet.');
     const parts = [];
     const segments = [];
     let textLen = 0;
 
-    function appendFlowBoundary() {
+    function trimFlowEnd() {
+      while (parts.length && segments.length) {
+        const segment = segments[segments.length - 1];
+        if (segment.preserveWhitespace || segment.textStart + segment.length !== textLen) break;
+        const part = parts[parts.length - 1];
+        const trimmed = part.replace(/[ \t\r\n\f]+$/, '');
+        if (trimmed.length === part.length) break;
+        const removed = part.length - trimmed.length;
+        textLen -= removed;
+        if (trimmed.length) {
+          parts[parts.length - 1] = trimmed;
+          segment.length -= removed;
+          break;
+        }
+        parts.pop();
+        segments.pop();
+      }
+    }
+
+    function appendFlowBoundary(preserveWhitespace = false) {
+      if (fieldBoundaries && !preserveWhitespace) trimFlowEnd();
       if (textLen === 0) return;
       const lastPart = parts.length > 0 ? parts[parts.length - 1] : '';
       if (lastPart && lastPart[lastPart.length - 1] !== '\n') {
@@ -353,22 +391,22 @@
       }
     }
 
-    function walk(node) {
+    function walk(node, preserveWhitespace = false, insideField = false) {
       if (node.nodeType === Node.TEXT_NODE) {
         const parent = node.parentElement;
         if (!parent) return;
         const tag = parent.tagName.toLowerCase();
         if (SKIP_TAGS.has(tag)) return;
-        const value = node.nodeValue;
+        let value = node.nodeValue;
         if (value.length === 0) return;
 
-        const inPre = parent.closest('pre');
+        const inPre = preserveWhitespace || (!fieldBoundaries && parent.closest('pre'));
         if (inPre) {
           let segStart = 0;
           for (let i = 0; i <= value.length; i++) {
             if (i === value.length || value[i] === '\n') {
               if (i > segStart) {
-                segments.push({ node, nodeOffset: segStart, textStart: textLen, length: i - segStart });
+                segments.push({ node, nodeOffset: segStart, textStart: textLen, length: i - segStart, preserveWhitespace: true });
                 parts.push(value.slice(segStart, i));
                 textLen += i - segStart;
               }
@@ -380,29 +418,48 @@
             }
           }
         } else {
-          segments.push({ node, nodeOffset: 0, textStart: textLen, length: value.length });
+          let nodeOffset = 0;
+          const atLineStart = textLen === 0 || parts[parts.length - 1]?.endsWith('\n');
+          if (fieldBoundaries && atLineStart) {
+            nodeOffset = value.match(/^[ \t\r\n\f]*/)[0].length;
+            value = value.slice(nodeOffset);
+          }
+          if (!value.length) return;
+          segments.push({ node, nodeOffset, textStart: textLen, length: value.length });
           parts.push(value);
           textLen += value.length;
         }
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         const tag = node.tagName.toLowerCase();
-        if (FLOW_BARRIER_TAGS.has(tag)) appendFlowBoundary();
+        const inPre = preserveWhitespace || tag === 'pre';
+        if (fieldBoundaries && tag === 'br') {
+          if (!inPre) trimFlowEnd();
+          parts.push('\n');
+          textLen += 1;
+          return;
+        }
+        if (FLOW_BARRIER_TAGS.has(tag)) appendFlowBoundary(inPre);
         if (SKIP_TAGS.has(tag)) return;
 
-        if (BLOCK_TAGS.has(tag) && textLen > 0) {
-          appendFlowBoundary();
+        const role = fieldBoundaries && !inPre ? node.getAttribute?.('role') : null;
+        const semanticField = role === 'cell' || role === 'gridcell' || role === 'rowheader' || role === 'columnheader';
+        if ((BLOCK_TAGS.has(tag) || semanticField) && textLen > 0) {
+          appendFlowBoundary(preserveWhitespace);
         }
         if (tag === 'br') {
           parts.push('\n');
           textLen += 1;
           return;
         }
+        const fieldGroup = fieldBoundaries && !inPre && !insideField && isRegexFieldGroup(node);
         for (const child of node.childNodes) {
-          walk(child);
+          if (fieldGroup && child.nodeType === Node.ELEMENT_NODE) appendFlowBoundary();
+          walk(child, inPre, insideField || fieldGroup);
+          if (fieldGroup && child.nodeType === Node.ELEMENT_NODE) appendFlowBoundary();
         }
-        if (FLOW_BARRIER_TAGS.has(tag)) appendFlowBoundary();
-        if (BLOCK_TAGS.has(tag) && textLen > 0) {
-          appendFlowBoundary();
+        if (FLOW_BARRIER_TAGS.has(tag)) appendFlowBoundary(inPre);
+        if ((BLOCK_TAGS.has(tag) || semanticField) && textLen > 0) {
+          appendFlowBoundary(inPre);
         }
       }
     }
@@ -411,7 +468,7 @@
     return { text: parts.join(''), segments };
   }
 
-  function findSegment(segments, textIndex) {
+  function findSegment(segments, textIndex, allowNext = false) {
     let lo = 0, hi = segments.length - 1;
     while (lo <= hi) {
       const mid = (lo + hi) >>> 1;
@@ -420,7 +477,7 @@
       else if (textIndex >= seg.textStart + seg.length) lo = mid + 1;
       else return mid;
     }
-    return -1;
+    return allowNext ? lo : -1;
   }
 
   function rememberNodeMatch(nodeMatches, node, start, end) {
@@ -504,7 +561,7 @@
 
   function collectMappedHighlight(matchStart, matchEnd, segments, collector) {
     if (collector.capped) return;
-    const startSegmentIndex = findSegment(segments, matchStart);
+    const startSegmentIndex = findSegment(segments, matchStart, true);
     if (startSegmentIndex === -1) return;
 
     for (let index = startSegmentIndex; index < segments.length; index++) {
@@ -605,6 +662,68 @@
     }
   }
 
+  function parseAnchoredLiteral(pattern) {
+    if (!pattern.startsWith('^')) return null;
+    let literal = '';
+    let exact = false;
+    let consumeLine = false;
+    const special = '\\^$.*+?()[]{}|';
+    for (let i = 1; i < pattern.length; i++) {
+      const character = pattern[i];
+      if (character === '\\') {
+        const next = pattern[++i];
+        if (!next || !special.includes(next)) return null;
+        literal += next;
+      } else if (character === '$' && i === pattern.length - 1) {
+        exact = true;
+      } else if (character === '.' && (pattern.slice(i) === '.*' || pattern.slice(i) === '.*$')) {
+        consumeLine = true;
+        break;
+      } else if (special.includes(character) || isRegexLineTerminator(character.charCodeAt(0))) {
+        return null;
+      } else {
+        literal += character;
+      }
+    }
+    return { literal, exact, consumeLine };
+  }
+
+  async function runAnchoredLiteralSearch(descriptor, text, { signal, timeoutMs, maxMatches }) {
+    if (!descriptor.literal.length && !descriptor.consumeLine) return [];
+    // Only escaped, fixed text reaches this matcher. User quantifiers and alternatives
+    // remain in the terminable worker; this path cannot introduce regex backtracking.
+    const matcher = new RegExp(`^${escapeRegex(descriptor.literal)}${descriptor.exact ? '$' : ''}`, 'i');
+    const occurrences = [];
+    const started = performance.now();
+    let sliceStarted = started;
+    let lineStart = 0;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    for (let offset = 0; offset <= text.length; offset++) {
+      if (offset % 8192 === 0) {
+        if (signal?.aborted) throw createRegexError('REGEX_CANCELLED', 'Regex search cancelled.');
+        const now = performance.now();
+        if (now - started >= timeoutMs) {
+          throw createRegexError('REGEX_TIMEOUT', `Regex search stopped safely after ${timeoutMs.toLocaleString()}ms.`);
+        }
+        if (now - sliceStarted >= 8) {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          sliceStarted = performance.now();
+        }
+      }
+      if (offset !== text.length && !isRegexLineTerminator(text.charCodeAt(offset))) continue;
+      const length = offset - lineStart;
+      if (length > 0 && matcher.test(text.slice(lineStart, offset))) {
+        occurrences.push([lineStart, descriptor.consumeLine ? length : descriptor.literal.length]);
+        if (occurrences.length > maxMatches) {
+          throw createRegexError('REGEX_MATCH_LIMIT', `Regex search stopped safely after exceeding ${maxMatches.toLocaleString()} matches. Narrow the pattern.`);
+        }
+      }
+      lineStart = offset + 1;
+    }
+    if (signal?.aborted) throw createRegexError('REGEX_CANCELLED', 'Regex search cancelled.');
+    return occurrences;
+  }
+
   function runRegexWorker(pattern, text, options = {}) {
     const timeoutMs = Number.isFinite(options.timeoutMs)
       ? Math.max(1, options.timeoutMs)
@@ -634,6 +753,12 @@
     }
     if (signal?.aborted) {
       return Promise.reject(createRegexError('REGEX_CANCELLED', 'Regex search cancelled.'));
+    }
+
+    const anchoredLiteral = parseAnchoredLiteral(pattern);
+    if (anchoredLiteral) {
+      logInfo('literal anchored search started', { textChars: text.length, timeoutMs });
+      return runAnchoredLiteralSearch(anchoredLiteral, text, { signal, timeoutMs, maxMatches });
     }
 
     let worker;
@@ -691,7 +816,7 @@
         event?.preventDefault?.();
         settle(
           reject,
-          createRegexError('REGEX_WORKER_ERROR', 'Regex safety worker failed before completing the search.')
+          createRegexError('REGEX_WORKER_ERROR', 'The page blocked or could not run the regex safety worker. Simple literal searches such as ^text and ^text$ can run without it.')
         );
       };
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -716,12 +841,29 @@
     });
   }
 
+  function hasStartAnchor(pattern) {
+    let escaped = false;
+    let inClass = false;
+    for (const character of pattern) {
+      if (escaped) { escaped = false; continue; }
+      if (character === '\\') { escaped = true; continue; }
+      if (character === '[' && !inClass) { inClass = true; continue; }
+      if (character === ']' && inClass) { inClass = false; continue; }
+      if (character === '^' && !inClass) return true;
+    }
+    return false;
+  }
+
+  function isRegexLineTerminator(code) {
+    return code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+  }
+
   async function processRegexMatches(pattern, options = {}) {
     clearHighlights();
-    const { text, segments } = buildPageTextFast();
+    const { text, segments } = buildPageTextFast({ fieldBoundaries: true });
     state.totalCount = 0;
     const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : REGEX_TIMEOUT_MS;
-    logInfo('regex worker search started', { textChars: text.length, timeoutMs });
+    logInfo('regex search started', { textChars: text.length, timeoutMs });
 
     let occurrences;
     try {
@@ -743,19 +885,34 @@
 
     const matchCounts = new Map();
     const highlights = createHighlightCollector();
+    const wholeLines = hasStartAnchor(pattern);
+    let previousStart = -1;
+    let previousEnd = -1;
+    let totalCount = 0;
     for (const occurrence of occurrences) {
-      const matchStart = occurrence[0];
-      const matchEnd = matchStart + occurrence[1];
+      let matchStart = occurrence[0];
+      let matchEnd = matchStart + occurrence[1];
+      if (wholeLines) {
+        if (previousStart >= 0 && matchStart >= previousStart && matchEnd <= previousEnd) continue;
+        let lineEnd = Math.max(matchStart, matchEnd - 1);
+        while (matchStart > 0 && !isRegexLineTerminator(text.charCodeAt(matchStart - 1))) matchStart--;
+        while (lineEnd < text.length && !isRegexLineTerminator(text.charCodeAt(lineEnd))) lineEnd++;
+        matchEnd = lineEnd;
+        if (matchStart === previousStart && matchEnd === previousEnd) continue;
+        previousStart = matchStart;
+        previousEnd = matchEnd;
+      }
       const matchText = text.slice(matchStart, matchEnd);
       matchCounts.set(matchText, (matchCounts.get(matchText) || 0) + 1);
+      totalCount++;
       collectMappedHighlight(matchStart, matchEnd, segments, highlights);
     }
 
     commitHighlights(highlights, 'regex');
-    state.totalCount = occurrences.length;
-    logInfo('regex worker search completed', {
+    state.totalCount = totalCount;
+    logInfo('regex search completed', {
       textChars: text.length,
-      matches: occurrences.length,
+      matches: totalCount,
       highlights: state.highlightCount,
       highlightsCapped: state.highlightsCapped
     });
@@ -1414,7 +1571,7 @@
         modeBtn.textContent = 'Mode: Regex';
         modeLabelEl.textContent = 'Full regex';
         maskEl.placeholder = '^te  or  error.*fail  or  \\d{3}-\\d{4}';
-        hintEl.innerHTML = 'Use <code>^</code> for line start and <code>$</code> for line end. Matching is multiline. Select a result to copy it.';
+        hintEl.innerHTML = 'Use <code>^</code> for line or field start and <code>$</code> for its end. Start-anchored searches list and copy the full matching text.';
       }
     }
     updateModeUI();

@@ -347,3 +347,68 @@ test('CSV export neutralizes spreadsheet formula prefixes', () => {
 
   assert.equal(runtime.getLastBlob().parts.join(''), 'Email,Occurrences\n"\'=2+2",1');
 });
+
+test('start-anchored searches return complete lines for display and exports', async () => {
+  const runtime = loadScript({ textNodes: [{ nodeValue: 'parker@example.com\nparker@example.com\nPineapple\nindigo\np\n' }] });
+  const matches = await runtime.api.processRegexMatches('^p');
+  assert.deepEqual(JSON.parse(JSON.stringify(matches)), [
+    { email: 'p', count: 1 },
+    { email: 'parker@example.com', count: 2 },
+    { email: 'Pineapple', count: 1 },
+  ]);
+  assert.equal(runtime.api.state.totalCount, 4);
+  runtime.api.state.mode = 'regex';
+  runtime.api.downloadCSV(matches);
+  assert.ok(runtime.getLastBlob().parts.join('').includes('"parker@example.com",2'));
+});
+
+test('both anchors still require the complete line and ordinary regex returns exact matches', async () => {
+  const runtime = loadScript({ textNodes: [{ nodeValue: 'j\njudge\nj@example.com\n^p literal\n' }] });
+  assert.deepEqual(JSON.parse(JSON.stringify(await runtime.api.processRegexMatches('^j$'))), [{ email: 'j', count: 1 }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(await runtime.api.processRegexMatches('ju'))), [{ email: 'ju', count: 1 }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(await runtime.api.processRegexMatches('\\^p'))), [{ email: '^p', count: 1 }]);
+});
+
+test('anchor context expands each selected line once even with many alternative hits', async () => {
+  const line = 'p' + 'x'.repeat(30000);
+  const runtime = loadScript({ textNodes: [{ nodeValue: line + '\nstrawberry\n' }] });
+  const started = performance.now();
+  const matches = await runtime.api.processRegexMatches('^p|x|berry');
+  assert.deepEqual(JSON.parse(JSON.stringify(matches)), [{ email: line, count: 1 }, { email: 'strawberry', count: 1 }]);
+  assert.equal(runtime.api.state.totalCount, 2);
+  assert.ok(performance.now() - started < 2000, 'line expansion must not rescan one long line for every hit');
+});
+
+test('full anchored results respect every JavaScript multiline separator', async () => {
+  for (const separator of ['\n', '\r', '\r\n', '\u2028', '\u2029']) {
+    const runtime = loadScript({ textNodes: [{ nodeValue: `j${separator}judge` }] });
+    const matches = await runtime.api.processRegexMatches('^j$');
+    assert.deepEqual(JSON.parse(JSON.stringify(matches)), [{ email: 'j', count: 1 }]);
+  }
+});
+
+test('literal anchored searches work without starting a worker and preserve exact semantics', async () => {
+  const runtime = loadScript({ textNodes: [{ nodeValue: 'j\njudge\nJasper\nparker@example.com\np.any\n' }], workerMode: 'never' });
+  assert.equal((await runtime.api.processRegexMatches('^j')).length, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(await runtime.api.processRegexMatches('^j$'))), [{ email: 'j', count: 1 }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(await runtime.api.processRegexMatches('^p\\.'))), [{ email: 'p.any', count: 1 }]);
+  assert.equal((await runtime.api.processRegexMatches('^p.*$')).length, 2);
+  assert.equal(runtime.getWorkerConstructCount(), 0);
+});
+
+test('complex anchored patterns retain the worker requirement', async () => {
+  const runtime = loadScript({ textNodes: [{ nodeValue: 'aaaa!' }], workerMode: 'never' });
+  await assert.rejects(runtime.api.processRegexMatches('^(a+)+$', { timeoutMs: 5 }), error => error.code === 'REGEX_TIMEOUT');
+  assert.equal(runtime.getWorkerConstructCount(), 1);
+  assert.equal(runtime.getWorkerTerminateCount(), 1);
+});
+
+test('literal anchored searches obey cancellation and match limits', async () => {
+  const runtime = loadScript({ textNodes: [{ nodeValue: 'parker\npine\nplum\n' }], workerMode: 'never' });
+  await assert.rejects(runtime.api.processRegexMatches('^p', { maxMatches: 2 }), error => error.code === 'REGEX_MATCH_LIMIT');
+  const controller = new AbortController();
+  const pending = runtime.api.processRegexMatches('^p', { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, error => error.code === 'REGEX_CANCELLED');
+  assert.equal(runtime.getWorkerConstructCount(), 0);
+});
