@@ -1,165 +1,87 @@
 # Smart Regex Email Finder
 
-High-performance Tampermonkey search panel for finding, highlighting, copying, and exporting email addresses or custom regex matches from webpages and local HTML pages.
+Find, highlight, copy, and export email addresses or custom regex matches on any webpage or local HTML file. Smart Regex Email Finder is a Tampermonkey userscript by **[Saint](https://github.com/saintordevil)** with wildcard masks, a cancellable regex worker, CSV export, and a resizable dark/light panel.
 
-Smart Regex Email Finder builds a searchable text map for each search, then projects matches back onto the page for highlighting. It supports email wildcard searches, full regex mode with a cancellable safety worker, copy workflows, CSV export, and a resizable dark/light panel.
+**[Install userscript](https://github.com/saintordevil/smart-regex-email-finder/raw/master/smart-regex-email-finder.user.js)** · **[Start here](#start-here)** · **[Previews](#previews)** · **[Patterns and shortcuts](#patterns-and-shortcuts)**
 
-## Screenshots
+## Start here
 
-Actual tool UI using synthetic example data. Click either image to view it at full size.
+### Manual install
 
-| Email search, dark theme | Regex search, light theme |
-|---|---|
-| [![Email wildcard search in the dark theme](docs/screenshots/email-dark.png)](docs/screenshots/email-dark.png) | [![Regex search in the light theme](docs/screenshots/regex-light.png)](docs/screenshots/regex-light.png) |
+1. Install the **[Tampermonkey](https://www.tampermonkey.net/)** browser extension. On Chrome-based browsers, enable **[Allow User Scripts or Developer Mode](https://www.tampermonkey.net/faq.php?q=Q209)** in extension settings if Tampermonkey prompts you.
+2. Open the **[raw userscript](https://github.com/saintordevil/smart-regex-email-finder/raw/master/smart-regex-email-finder.user.js)** and click **Install** (or **Update** if replacing an older version).
+3. Open any webpage and press `Ctrl+X` (`Cmd+X` on macOS), or choose **Open Regex Email Finder** from the Tampermonkey menu. Type a pattern like `%@example.com` and press `Enter` to highlight and list matches.
 
-## Core Behavior
+<details>
+<summary><strong>Paste-install and local HTML file access</strong></summary>
 
-| Feature | What it does | How |
-|---|---|---|
-| **Email Wildcards** | Finds email addresses with simple masks | Each `*` matches exactly one allowed character; `%` matches zero or more |
-| **Regex Mode** | Finds arbitrary text patterns | Uses `gmi` matching; literal prefix searches run in cancellable batches, while complex patterns use a Web Worker |
-| **Line Anchors** | Finds text at the start or end of lines and structured fields | Recognizes block boundaries and separate flex/grid fields; start-anchored queries return full matching text |
-| **Inline Email Matching** | Recovers addresses split across inline elements | Combines text segments without double-counting overlapping node matches |
-| **Page Highlights** | Highlights matches directly on the page in blue | Uses the CSS Custom Highlight API with a `<mark>` fallback |
-| **Result List** | Shows deduplicated matches and occurrence counts | Uses a sliding window of up to 200 result rows |
-| **Copy Workflows** | Copies one match or all matches | Uses click-to-copy, keyboard activation, and **Copy All** |
-| **CSV Export** | Downloads matches with counts | Saves `matches.csv` with quoted text cells and mode-specific headers |
-| **Persistent Panel** | Remembers panel dimensions and theme | Stores size and dark/light preference in the page's `localStorage` |
-| **Local HTML** | Searches HTML files opened in the browser | Includes `file:///*` matching where the browser and manager allow file access |
+To install by pasting instead of opening the raw link: open Tampermonkey, choose **Create a new script**, replace the template with the contents of [`smart-regex-email-finder.user.js`](smart-regex-email-finder.user.js), and save with `Ctrl+S`.
 
-## Modes
+To search local `file:///` HTML pages in Chromium-based browsers, open Tampermonkey's extension details, enable **Allow access to file URLs**, and reload the page. See Tampermonkey's [local file access FAQ](https://www.tampermonkey.net/faq.php?q=Q204) for other browsers.
 
-| Mode | Best for | Pattern behavior |
-|---|---|---|
-| **Email** | Fast email discovery | Converts `%` and `*` masks into email regexes; returns lowercase, deduplicated addresses |
-| **Regex** | Custom page searches | Matches without case sensitivity and preserves result casing; patterns containing a start anchor return complete matching lines or fields |
+</details>
 
-## Wildcard Reference
+### Install with an AI agent
 
-| Symbol | Meaning | Example |
-|---|---|---|
-| `%` | Zero or more allowed characters | `john%@example.com` matches `john@example.com` and `john.doe@example.com` |
-| `*` | Exactly one allowed character | `john*@example.com` matches `john1@example.com`, but not `john@example.com` or `john.doe@example.com` |
-| `***` | Exactly three allowed characters | `j***@example.com` matches `john@example.com`, but not `johnson@example.com` |
-| Only stars | Exact length of the complete email, including `@`, dots, and supported symbols | `*****************` (17 stars) matches `test123@gmail.com` |
-| `%***%` | Adjacent wildcards form one run with a minimum of three characters | `team%***%@example.com` matches `team.ops@example.com` |
-| `@` | Splits local and domain parts | `%@outlook.%` matches Outlook addresses |
-| No `@`, other than only stars | Searches the local part across all domains | `admin%` matches local parts beginning with `admin` across domains |
-
-Masks made entirely of stars search the complete address. Every character counts, including `@`, `.`, `+`, `_`, and `-`. For example, `test123@gmail.com` is 17 characters and matches 17 stars; `test1234@gmail.com` is 18 characters and matches 18 stars. Shorter or longer addresses are excluded.
-
-With an explicit domain, stars still count exactly within each part: `c*****@example.com` matches `cinder@example.com`, but not a shorter or longer local part. Add `%` explicitly to allow extra characters, as in `c*****%@example.com`. To require an exact local-part length across domains, use a mask such as `*****@%`.
-
-Domain prefixes are preserved: `%@example%` matches addresses at `example.com` or `example.org` while retaining the literal `example` prefix. Wildcards use `a-z`, `0-9`, `.`, `_`, `+`, and `-` in the local part, and `a-z`, `0-9`, `.`, and `-` in the domain.
-
-## Regex Examples
-
-| Pattern | What it finds |
-|---|---|
-| `^pa` | Complete lines or field values beginning with `pa`, such as `parker@example.com` or `parker25` |
-| `^j$` | A line or field containing exactly `j`, ignoring case |
-| `^error.*` | Lines starting with `error`, ignoring case |
-| `\d{3}-\d{4}` | Phone number fragments such as `555-1234` |
-| `https?://\S+` | URLs |
-| `error.*fail` | Lines containing `error` followed by `fail` |
-| `^[a-z]{2,}$` | Lines containing only two or more letters, ignoring case |
-
-Enter the pattern itself, without surrounding `/` delimiters. The script supplies the `gmi` flags.
-
-A pattern containing a start anchor (`^`, outside a character class and not escaped) selects complete matching logical lines or fields. The result list, highlights, individual copy, **Copy All**, and CSV all use that full text. For example, `^p` returns `parker@example.com` instead of just `p`. This whole-text behavior applies to all alternatives in the pattern. Patterns without a start anchor continue returning the exact matched substring.
-
-Literal patterns such as `^text`, `^text$`, `^text.*`, and `^text.*$` run without a worker, so these searches also work on pages that block worker creation. Other regex syntax, including character classes, groups, and alternatives, uses the safety worker.
-
-## Requirements
-
-- A browser with [Tampermonkey](https://www.tampermonkey.net/)
-- A webpage matching `*://*/*`, or a local HTML page matching `file:///*` where supported
-- Tampermonkey grants for clipboard, style injection, and menu command registration
-- A working Web Worker for complex regex patterns; simple literal anchored searches work without one
-- On Chrome-based browsers, enable [Allow User Scripts or Developer Mode](https://www.tampermonkey.net/faq.php?q=Q209) as required by Tampermonkey
-
-## Install
-
-1. Install [Tampermonkey](https://www.tampermonkey.net/) for your browser.
-2. Open the raw userscript:
+Paste this prompt into any AI coding or browser assistant:
 
 ```text
-https://github.com/saintordevil/smart-regex-email-finder/raw/master/smart-regex-email-finder.user.js
+Help me install the Smart Regex Email Finder Tampermonkey userscript from https://github.com/saintordevil/smart-regex-email-finder/raw/master/smart-regex-email-finder.user.js in my browser. Check that Tampermonkey is installed (and User Scripts or Developer Mode is enabled if needed), walk me through confirming the install, and verify it opens with Ctrl+X (or Cmd+X on macOS).
 ```
 
-3. Confirm **Install** in the Tampermonkey editor, or confirm the update when replacing an existing installation.
+## Previews
 
-To install manually:
+Actual tool UI captured on synthetic demo pages. Click any preview to open it at full size.
 
-1. Open Tampermonkey > **Create a new script**.
-2. Delete the template contents.
-3. Paste the contents of `smart-regex-email-finder.user.js`.
-4. Save with `Ctrl+S`.
+<table align="center" width="100%">
+<tr><th width="50%">Email wildcard search (dark theme)</th><th width="50%">Anchored regex search (light theme)</th></tr>
+<tr><td width="50%" align="center" valign="top"><a href="docs/screenshots/email-search.gif"><img src="docs/screenshots/email-search.gif" width="100%" alt="Animated preview of email wildcard search in dark theme"></a></td><td width="50%" align="center" valign="top"><a href="docs/screenshots/regex-search.gif"><img src="docs/screenshots/regex-search.gif" width="100%" alt="Animated preview of anchored regex search in light theme"></a></td></tr>
+<tr><td width="50%" valign="top">Press <code>Ctrl+X</code>, enter <code>%@example.com</code>, and press <code>Enter</code> to highlight matching addresses on the page, recover split inline text, and click any result to copy.</td><td width="50%" valign="top">Switch to <strong>Light</strong> theme and <strong>Mode: Regex</strong>, run <code>^ERROR.*</code> to highlight complete matching lines, step through hits, and copy all results at once.</td></tr>
+</table>
 
-To use local HTML files in Chrome or another supported Chromium-based browser, open Tampermonkey's extension details and enable **Allow access to file URLs**, then reopen or reload the HTML page. See Tampermonkey's [local file access instructions](https://www.tampermonkey.net/faq.php?q=Q204) for browser-specific support and permissions.
+<table align="center" width="100%">
+<tr><th width="50%">Email mode panel</th><th width="50%">Regex mode panel</th></tr>
+<tr><td width="50%" align="center" valign="top"><a href="docs/screenshots/email-dark.png"><img src="docs/screenshots/email-dark.png" width="100%" alt="Email wildcard search results in dark theme"></a></td><td width="50%" align="center" valign="top"><a href="docs/screenshots/regex-light.png"><img src="docs/screenshots/regex-light.png" width="100%" alt="Regex search results in light theme"></a></td></tr>
+<tr><td width="50%" valign="top">Deduplicated lowercase addresses with occurrence counts, virtualized scrolling, and quick highlight navigation.</td><td width="50%" valign="top">Full-line start-anchored matches with preserved casing, one-click copy, and quoted CSV export.</td></tr>
+</table>
 
-## Usage
+## Patterns and shortcuts
 
-| Action | How |
-|---|---|
-| **Open panel** | Press `Ctrl+X` (`Cmd+X` on macOS), or use Tampermonkey menu command **Open Regex Email Finder** |
-| **Search emails** | Type a wildcard pattern such as `%@example.com`, then press Enter or click **Find** |
-| **Search with regex** | Click **Mode: Email** to switch modes, then enter a regex pattern |
-| **Cancel regex search** | Click **Cancel** or press Enter in the pattern field while a regex search is running |
-| **Navigate highlights** | Use the previous and next buttons in the footer |
-| **Copy one result** | Click a result, or focus it and press Enter or Space |
-| **Copy all results** | Click **Copy All** |
-| **Export results** | Click **CSV** |
-| **Clear results** | Click **Clear** to remove results and highlights and cancel an active regex search |
-| **Switch theme** | Click **Light** or **Dark** in the header |
-| **Resize panel** | Drag the top-left resize handle, or focus it and use arrow keys; hold Shift for larger steps and press Home to restore the default size |
-| **Close panel** | Click the close button, press Escape while focus is inside the panel, or press `Ctrl+X` outside editable fields |
+- **Open/close**: Press `Ctrl+X` (`Cmd+X` on macOS) outside text fields, or press `Escape` inside the panel.
+- **Email mode**: Use `%` for zero or more characters (`%@example.com`, `admin%`), `*` for exactly one character (`j***@example.com`), or only stars for an exact full-address length (`*****************` matches a 17-character address).
+- **Regex mode**: Click **Mode: Email** to switch to **Mode: Regex**. Enter patterns without `/` delimiters (`gmi` flags are applied automatically). Start-anchored patterns like `^ERROR.*` or `^pa` return the complete matching line or field.
+- **Copy/export**: Click any row to copy one result, click **Copy All** for all unique matches, or click **CSV** to download `matches.csv`.
 
-The `Ctrl+X` / `Cmd+X` toggle is ignored inside editable fields, including the panel's pattern field, so normal cut commands still work. Opening the panel focuses the pattern field. Closing it cancels an active regex search and restores the previous focus when possible. Use **Clear** to remove results and highlights.
+<details>
+<summary><strong>Wildcard and regex examples</strong></summary>
 
-## How It Works
+| Mode | Pattern | Matches |
+|---|---|---|
+| Email | `john%@example.com` | `john@example.com`, `john.doe@example.com` |
+| Email | `j***@example.com` | `john@example.com` (not `johnson@example.com`) |
+| Email | `c*****%@example.com` | Six-character or longer local parts starting with `c` |
+| Email | `*****************` | Any complete email of exactly 17 characters, including `@` and dots |
+| Email | `admin%` | Local parts starting with `admin` across any domain |
+| Regex | `^pa` | Complete lines/fields beginning with `pa` |
+| Regex | `^j$` | Lines/fields containing exactly `j` (case-insensitive) |
+| Regex | `\d{3}-\d{4}` | Phone fragments such as `555-1234` |
+| Regex | `https?://\S+` | HTTP/HTTPS URLs |
 
-The script runs at `document-start` and only activates in the top frame. It creates a Shadow DOM panel so its interface does not collide with site styles.
+Wildcards allow `a-z`, `0-9`, `.`, `_`, `+`, and `-` in the local part, and `a-z`, `0-9`, `.`, and `-` in the domain. Adjacent `%` and `*` runs collapse to a single minimum-length wildcard (for example, `%***%` requires at least 3 characters).
 
-For email mode, it walks page text nodes with `TreeWalker`, applies the generated email regex, and counts unique matches. A second pass over the text map recovers addresses split across inline elements while avoiding overlaps with matches already found in individual nodes. Block boundaries and controls separate text flows.
+</details>
 
-For regex mode, it builds a flat text map of the page, inserting line breaks around block-level elements, semantic cells, and separate fields in flex/grid layouts. This lets `^` find a value even when a label appears beside it. Inline formatting inside a recognized field stays joined, and surrounding HTML formatting whitespace is excluded at field boundaries. Preformatted text retains its literal whitespace and newlines.
+<details>
+<summary><strong>Controls, behavior, and technical details</strong></summary>
 
-Literal anchored searches use an escaped fixed-text matcher in short, cancellable batches. Complex patterns run in a Web Worker, which terminates when the search finishes, fails, times out, or is cancelled. Match offsets are mapped back to source DOM nodes for highlighting. Queries containing a start anchor expand each selected result to its complete logical line or field before displaying, copying, or exporting it.
+- **Panel controls**: **Find** (turns into **Cancel** during regex runs), **Copy All**, **CSV**, **Clear**, **Light/Dark**, previous/next highlight buttons, and a top-left resize handle (draggable or adjustable with arrow keys; hold `Shift` for larger steps, `Home` to reset to 480x340).
+- **Isolation and highlighting**: Runs at `document-start` in the top frame inside a Shadow DOM host. Highlights use the CSS Custom Highlight API with a `<mark>` fallback, capped at 5,000 fragments without truncating extracted results. The result list renders a 200-row virtual window.
+- **Regex safety limits**: Simple literal anchored patterns (`^text`, `^text$`, `^text.*`) run in cancellable batches without a worker. Complex regexes run in a terminable Web Worker capped at 3,000 ms, 25,000,000 characters, and 250,000 nonempty matches.
+- **Storage and export**: Stores panel size (`srfe-settings-v6`) and theme (`srfe-theme-v1`) per origin in `localStorage`. `matches.csv` uses `Email,Occurrences` or `Match,Occurrences` headers, quotes cells, and prefixes leading `=`, `+`, `-`, `@`, tab, or CR characters with an apostrophe.
+- **Metadata**: v6.6.0, matches `*://*/*` and `file:///*`, grants `GM_setClipboard`, `GM_addStyle`, and `GM_registerMenuCommand`. Searches page-body text only (skips input values, iframes, and other shadow roots).
 
-Highlights use the CSS Custom Highlight API where available. Browsers without that API fall back to injected `<mark>` elements. Rendering is capped at 5,000 highlight fragments; a match spanning several text nodes can use more than one fragment. Result rendering keeps at most 200 result rows in the DOM, with spacer elements and a **Show more** control for larger lists.
+</details>
 
-## Technical Details
+## Author and license
 
-- Userscript name: `Smart Regex Email Finder & Extractor v2`
-- Version: `6.6.0`
-- Namespace: `https://srfe.local`
-- Author metadata: `System`
-- Runs at `document-start`
-- Matches `*://*/*` and `file:///*`
-- Uses `GM_setClipboard`, `GM_addStyle`, and `GM_registerMenuCommand`
-- Stores panel dimensions under `srfe-settings-v6` and theme under `srfe-theme-v1`, per page origin
-- Defaults to a 480 by 340 pixel panel in dark mode; dimensions are clamped to the viewport
-- Exports `matches.csv` with `Email,Occurrences` or `Match,Occurrences` headers
-- Quotes CSV text cells, escapes embedded quotes, and prefixes leading `=`, `+`, `-`, `@`, tab, or carriage return characters with an apostrophe
-- Rejects email masks that contain more than one `@`
-- Uses negative lookbehind and lookahead boundaries for email masks when the browser supports them
-- Runs regex patterns with `gmi` flags and skips zero-length matches
-- Limits regex matching to 3,000 ms, input text to 25,000,000 characters, and nonempty matches to 250,000; the literal matcher checks its time budget cooperatively
-- Reports invalid patterns, blocked workers, cancellation, and safety-limit failures in the panel
-
-## Notes
-
-- Designed for large pages, including pages with `200k+` lines; performance depends on page structure and the pattern
-- Regex safety limits apply to regex mode. Matching limits do not include page text-map construction or result rendering
-- Exceeding a regex safety limit stops the search without returning partial results
-- Highlights are capped at 5,000 fragments without truncating the extracted result list
-- Only 200 result rows are rendered at a time, with the window updated while scrolling
-- Searches page-body text, including local HTML content where supported; input values, iframe contents, and other elements' shadow roots are not searched
-- Search again after page content changes to refresh matches
-- Regex line boundaries follow HTML structure and recognized field layouts, not automatic word wrapping caused by the viewport width
-- The panel is isolated from page CSS through Shadow DOM
-
-## License
-
-MIT
+Created by **[Saint](https://github.com/saintordevil)**. Released under the [MIT License](LICENSE).
